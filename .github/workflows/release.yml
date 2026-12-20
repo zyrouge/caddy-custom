@@ -1,0 +1,63 @@
+name: Release
+
+on:
+    schedule:
+        - cron: "0 0 * * *"
+    workflow_dispatch:
+        inputs:
+            version:
+                description: "Caddy version"
+                required: false
+                type: string
+            force_release:
+                description: "Force release"
+                required: false
+                type: boolean
+                default: true
+
+permissions:
+    contents: write
+
+env:
+    CADDY_VERSION: ${{ github.event.inputs.version }}
+    FORCE_RELEASE: ${{ github.event.inputs.force_release }}
+
+jobs:
+    release:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v6
+
+            - uses: actions/setup-go@v7
+              with:
+                  go-version: stable
+
+            - run: |
+                find . -type f -name "*.sh" -exec chmod +x {} \;
+
+            - name: Fetch release information
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  ROOT_DIR="$(pwd)"
+                  . "./_utils.sh"
+                  "./release-info.sh"
+                  echo "CADDY_VERSION=$(cat ./dist/version.txt)" >> $GITHUB_ENV
+                  echo "NEEDS_RELEASE=$(cat ./dist/needs_release.txt)" >> $GITHUB_ENV
+
+            - name: Build binary
+              if: ${{ env.NEEDS_RELEASE == 'true' }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: ./build.sh
+
+            - name: Publish release
+              if: ${{ env.NEEDS_RELEASE == 'true' }}
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  if gh release view "${{ env.CADDY_VERSION }}" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+                      gh release upload "${{ env.CADDY_VERSION }}" "./dist/caddy" --repo "${{ github.repository }}" --clobber
+                  else
+                      gh release create "${{ env.CADDY_VERSION }}" "./dist/caddy" --repo "${{ github.repository }}" --title "${{ env.CADDY_VERSION }}"
+                  fi
